@@ -37,27 +37,27 @@ Statuses: Not started · Already implemented · In progress · Implemented, awai
 | A07 | P1 | Implemented, awaiting validation | — | Phone (calls, carry-in), city/area, public areas, order filters; reversed-order tests |
 | A08 | P2 | Implemented, awaiting validation (lab-verified) | A07 | Rows kept during refresh with 'Updating results…'; failure banner + Retry; first-load spinners only |
 | A09 | P2 | Implemented, awaiting validation (locally verified) | — | Order holds bounded to the loaded page; sales-entry log history cursor-paged (`logLimit`/`logCursor`) |
-| A10 | P2 | Not started | — | |
-| A11 | P2 | Not started | A01 (export) | Conditional |
+| A10 | P2 | Implemented, awaiting validation | — | Sales import: shared city/area resolution (100 rows/3 cities: ~200 location GETs → 4) + ≤4 rows in flight, same-GST rows in file order |
+| A11 | P2 | Measured — no change needed | — | 5,000-row exports: longest block 10–39 ms (ExcelJS writes asynchronously); 5,000-row import parse 126 ms; first-use library compile already lazy |
 | A12 | P2 | Implemented, awaiting validation (flag off by default; schema migration prepared, NOT applied to shared DBs) | A20 | Transactional EmailOutbox + leased worker, bounded retries, at-least-once; 8/8 + migration path 20/20 on disposable PG |
 | A13 | P2 | Measured — not implemented | — | 6 → 5 statements possible, but no robustness gain under contention (18/40 vs 15/40 succeed at 8-way same-phone); counters exact in both |
 | A14 | P2 | Implemented, awaiting validation | — | User count + notification retention moved after listen; startup timing needs disposable PG |
-| A15 | P1 | In progress | owner (consoles) | Staging: Netlify + Render behind Cloudflare; backend→DB `SELECT 1` 2–3 ms; cold wake 17.6 s. Production/pool settings need owner |
+| A15 | P1 | Investigation complete (staging); production facts need owner consoles | — | Staging backend→DB 2–3 ms (co-located); cold wake 17.6 s; pool queuing measured locally (A29); no change justified by evidence |
 | A16 | P2 | Implemented, awaiting validation | — | `withRetry` → typed bounded read retry (no message matching, 250/500 ms) |
-| A17 | P1 | In progress | staging deploy | Compression already effective (Netlify br; Cloudflare br on API) → no middleware. Immutable hashed-asset headers built (P1-FE), not yet deployed |
-| A18 | P2 | Not started | A20, A01/A04/A09 | Conditional |
-| A19 | P3 | Not started | A20 | Conditional |
+| A17 | P1 | Complete locally; staging header check pending deploy | — | Edge Brotli already effective (no middleware); exact-path immutable headers built; verify with curl after the next staging deploy |
+| A18 | P2 | Implemented, awaiting validation (migration prepared, not applied to shared DBs) | A20 | 3 indexes: customer history 5.36/4.11 → 0.12/0.10 ms, directory page 7.53 → 0.10 ms at 50k rows; write cost unmeasurable (p50 2.86 vs 2.87 ms) |
+| A19 | P3 | Reviewed 2026-12-16 — not necessary under current architecture | A20 | 5 unique+plain duplicates on low-write tables; no write-cost evidence; see deferral review |
 | A20 | P1 | Verified (disposable) — live application awaits owner | — | Baseline migration + archived history; 18/18 disposable checks (empty deploy, db-push upgrade, old-history upgrade, data preserved) |
-| A21 | P2 | Not started | — | Conditional |
+| A21 | P2 | Reviewed 2026-12-16 — remain deferred | — | Rare HOST-only action; no volume evidence; see deferral review |
 | A22 | P2 | Implemented, awaiting validation | — | Unread-count bursts → 1 request + 1 trailing refresh (unit-tested) |
-| A23 | P2 | Not started | — | Conditional |
+| A23 | P2 | Measured — no change needed | — | Fan-out 2.6 µs/event at 50 sockets, 12.7 µs at 500, 62 µs at 2,000 |
 | A24 | P2 | Already implemented | — | P1-FE (commit `955c390`) |
-| A25 | P3 | Not started | — | Conditional |
-| A26 | P3 | Not started | — | Conditional |
-| A27 | P2 | Not started | owner preference | Trade-off needs approval |
+| A25 | P3 | Reviewed 2026-12-16 — remain deferred | — | display=swap + preconnect already; needs real-device measurement; see deferral review |
+| A26 | P3 | Reviewed 2026-12-16 — not necessary under current architecture | — | Largest route chunk 21 KB gzip; heavy libraries already lazy and not preloaded; see deferral review |
+| A27 | P2 | Reviewed 2026-12-16 — remain deferred (configuration decision, no code change) | — | KEEP_ALIVE_INTERVAL already configurable; awaits hosting plan; see deferral review |
 | A28 | P1 | Implemented, awaiting validation (share links verified on disposable PG; OTP durability designed, deferred until replicas) | — | Atomic durable single-use share links inside the business transaction; 7/7 race/restart/rollback/expiry/cleanup tests |
-| A29 | P1 | In progress | — | Browser lab done; DB scale benchmark done (100/1k/5k rows, p50–p99, bytes, SQL/request, CPU, RSS); runtime instrumentation pending; **open A29 item:** concurrent-load check of paged `/calls` (15 parallel statements/request) for pool waits |
-| A30 | P3 | Not started | — | Conditional |
+| A29 | P1 | Local measurement complete; staging/production measurement pending deploy | — | Browser lab, DB scale (100–50k), query plans, load (1–32 clients × 2 pool sizes), contention; artifacts in docs/performance-audit/ |
+| A30 | P3 | Reviewed 2026-12-16 — remain deferred | — | No telemetry showing repeated reference reads; see deferral review |
 | A31 | P3 | Implemented, awaiting validation | — | Unused brand-deletion lookup removed; order validation reads overlapped (precedence tests) |
 
 Details per recommendation follow; each section is updated when work happens.
@@ -380,13 +380,207 @@ Details per recommendation follow; each section is updated when work happens.
 - Backend typecheck clean; unit 44 pass / 2 skipped.
 - Carried forward: atomic OTP consumption → P0 security work (P0.4); same-phone customer-creation contention (P2034) → A29 load test.
 
-## Resume here (checkpoint 2026-12-13, Batches 1–3 complete)
-- All 31 IDs are in the summary table. Done locally: Batch 1 (A01, A04, A09), Batch 2 (A03, A05, A08), Batch 3 (A28, A13 decision, A12).
-- **Next: Batch 4 (A10, A11, A21, A23).**
-  - **A10:** `AddSalesEntryForm.jsx:168-176` runs per-row `ensureCityAndArea` + `addEntry` sequentially; `salesExcelUtil.js:126/148` reads cities/areas repeatedly. Resolve unique city/area pairs once, then bounded-concurrency creates with per-row outcomes. Count requests with the lab or a unit fixture.
-  - **A11:** conditional. Profile a large import/export in the lab first (lazy ExcelJS already exists); a worker only if blocking is measured.
-  - **A21:** `locations.controller.ts` (~82-103) updates orders one by one and emits per order. Make it set-based/bounded while keeping exact comma-separated matching; oracle test on disposable PG.
-  - **A23:** conditional. Profile `sockets/publisher.ts` fan-out (scan per event) with an owned socket fixture before any per-user rooms.
-- **Then:** Batch 5 (A18, A19, A30: index plans on the final query shapes; uses the A20 migration flow), Batch 6 (A15, A17, A25, A26, A27), Batch 7 (A29 consolidated + concurrent load: paged endpoints with 13–15 statements per request, P2034 contention).
-- **DB tests:** `MVC_EXTRA_DB_TESTS=tests/orderList.database.test.ts,tests/serviceList.database.test.ts,tests/callList.database.test.ts,tests/salesList.database.test.ts,tests/customerList.database.test.ts,tests/shareConsumption.database.test.ts,tests/emailOutbox.database.test.ts`. Migration path: `node scripts/verifyMigrationBaseline.mjs`.
-- **Housekeeping:** an aborted verification run once left `.tmp/migration-<id>` (removed manually after confirming no server was running). Re-check `.tmp` after failed runs.
+### Final batch (2026-12-16): A10, A11, A18, A23, A15, A17, A29 + deferrals
+
+**A10 — Sales import (implemented).**
+- **Files:** `frontend/src/utils/locationResolver.js` (new), `frontend/src/components/AddSalesEntryForm.jsx` (batch add), `frontend/tests/locationResolver.test.js`.
+- **Behaviour kept:** same matching (trimmed, case-insensitive), auto-create with a capitalised name, a failed create leaves the field unresolved and the row continues, per-row failures logged, `addedCount` and toasts unchanged, progress shows completed of total. Server duplicate detection is unchanged, and rows with the same GST run in file order so the first wins as before. The single-row import path still uses `ensureCityAndArea`.
+- **Requests:** before, each row cost GET /cities + GET /areas + POST (≈3 sequential requests). Now, 100 rows across 3 cities need 1 city read, 3 area reads, one create per missing location and the 100 POSTs, with ≤4 rows in flight.
+- **Tests:** 3 unit tests (request counts, failed-create retry, concurrency bound + same-key order). Lint 1 → 1 (pre-existing).
+- **Not measured end-to-end against a server:** request counts come from the unit fixture.
+- **Rollback:** revert the form's batch loop.
+
+**A11 — Spreadsheets (measured; no change).**
+- `frontend/tests/spreadsheet-profile.mjs` runs the real utilities in Node (same V8 and library code; download stubbed), via the backend `tsx` loader.
+- **Exports:** 5,000 calls 684 ms total / 10 ms longest block; 5,000 orders 524 / 10 ms; 5,000 sales entries + 15,000 logs 1,828 / 39 ms. ExcelJS yields while writing.
+- **First use:** compiling the library blocks ~2.5 s once. In the browser it is already a lazily loaded chunk.
+- **Import:** reading and parsing a 5,000-row workbook is 126 ms synchronous (1,000 rows: 45 ms).
+- **Decision:** no meaningful blocking, so no worker or chunking. **Revisit** if users export more than 20,000 rows, real-device traces show a long task over 200 ms during export or import, or files exceed ~10 MB.
+- **Artifact:** `docs/performance-audit/spreadsheet-profile-*.json`.
+
+**A18 — Indexes (implemented).**
+- **Method:** `backend/tests/queryPlans.database.test.ts` (opt-in `QUERY_PLAN_ROWS`) runs EXPLAIN ANALYZE on the SQL Prisma actually generates for every paged endpoint, customer history and notifications, at 50,000 rows per table.
+- **Findings:**
+  - Totals and grouping scans (calls 8–10 ms, orders 15 ms, carry-in 10 ms, sales 69 ms) are inherent to the all-records card totals; an index cannot remove them.
+  - Sales "VISITED_BY one salesperson" (110 ms) is a fixture artifact (every synthetic log has the same author).
+  - Customer history scanned every call and every service to return 2 rows. The directory sorted 25,000 customers to return 50.
+- **Implemented:** `@@index([customerId])` on Call and CarryInService, and `@@index([lastActivityDate(sort: Desc), id(sort: Desc)])` on Customer. Migration `backend/prisma/migrations/20261216010000_a18_customer_indexes/migration.sql`; untracked (`*.sql`), so force-add.
+- **Measured (50,000 rows):** history calls 5.36 → 0.12 ms, services 4.11 → 0.10 ms, directory page query 7.53 → 0.10 ms. Write cost on call creation (`indexWriteCost.database.test.ts`, 300 creations each): p50 2.86 ms with, 2.87 ms without (p95 3.92 vs 4.03).
+- **Migration path:** `verifyMigrationBaseline.mjs` 20/20 (deploy applies outbox + indexes, in order).
+- **Rollout note:** plain `CREATE INDEX` briefly blocks writes on these tables while building (tables are small today). For large tables, build with `CREATE INDEX CONCURRENTLY` outside Prisma's transaction, then `migrate resolve --applied`.
+- **Rollback:** drop the three indexes in a new migration.
+
+**A23 — Socket fan-out (measured; no change).**
+- `publisher.ts` scans all sockets and runs the policy per event: 2.6 µs/event at 50 sockets, 12.7 µs at 500, 62 µs at 2,000 (in-process, emit stubbed). Even a 10-recipient notification burst at 500 sockets is < 0.2 ms.
+- **Decision:** per-user rooms would add authorization complexity for no measurable gain. **Revisit** at > 2,000 concurrent sockets, sustained > 500 events/s, or when adding a second backend instance (which also needs a Socket.IO adapter).
+
+**A15 — Deployment and connectivity (final with existing evidence).**
+- **Staging:** frontend on Netlify (Brotli), backend on Render behind Cloudflare. Backend→DB `SELECT 1` takes 2–3 ms warm, so backend and DB are co-located; the handoff's 296 ms was workstation→DB. First request after idle 17.6 s (Render free-tier wake).
+- **Pool behaviour (A29, local):** with `connection_limit=5`, paged endpoints queue from 16 concurrent clients (throughput −20–25%, p95 274–532 ms); no timeouts. Default pool: no queuing up to 32.
+- **Not verifiable without the owner's consoles:** production region and plan, pooled vs direct `DATABASE_URL`, `connection_limit`. No configuration change is justified by the evidence.
+- **Recommendation:** if production uses a pooled URL with a small `connection_limit`, keep ≥ 10 or add the counter consolidation listed under A29.
+
+**A17 — Compression and caching (final).**
+- Edge compression is already effective, so there is no app middleware. `private, no-store` is kept on APIs.
+- Exact-path immutable headers (`_headers`) are generated at build. **Pending:** after the next approved staging deploy, `curl -I` a hashed asset (expect `immutable`), `/` and `/assets/does-not-exist.js` (expect revalidate).
+
+**A29 — Local measurements (complete for what can run locally).**
+- **Load (`scripts/benchmarkLoad.mjs`, `runIsolatedMvcTests.mjs --load`; 5,000 rows/table; mixed paged endpoints; 8 s per level):**
+
+| Clients | Default pool | connection_limit=5 |
+|---|---|---|
+| 1 | 84 req/s · p50 10.5 · p95 28 · p99 32 ms | 83/s · 10.6 · 30 · 33 ms |
+| 8 | 134/s · 56 · 99 · 111 ms | 130/s · 56 · 111 · 125 ms |
+| 16 | 136/s · 113 · 168 · 205 ms | 108/s · 136 · 274 · 382 ms |
+| 32 | 132/s · 240 · 340 · 408 ms | 102/s · 305 · 532 · 716 ms |
+
+  - 0 errors and 0 pool timeouts. Throughput is capped by the single Node process (~130 req/s on this machine).
+  - The current workload (≤ 10 concurrent) meets the read targets (p95 ≤ 400 ms) even with 5 connections.
+  - Loopback only: add network RTT (~2–3 ms per statement wave in-region) for deployed numbers.
+- **Same new customer, simultaneous `POST /calls` (10 rounds):** 2 parallel 20/20 created; 4 parallel 30/40 (10 HTTP 500); 8 parallel 30/80. Counters always equal committed calls (A13 test). The realistic case (two staff entering the same new number together) is safe.
+  - **Resolved in Phase 1 (see below):** higher simultaneity used to return 500 after 3 Serializable retries. Options for the owner: more retries with jitter, or a 409 "please retry" message. Not implemented: it changes error behaviour (business decision).
+- **Possible future optimisation:** fold the 4 calls counter cards / 4 profile counts into one conditional-count query (`/calls` 15 → ~8 statements), only if pool waits appear in deployed monitoring.
+- **Artifacts:** `docs/performance-audit/load-2026-12-16T12-23-19-370Z.json`, `query-plans-50000-*.json`, `lab-*.json`, `scale-*.json`, `spreadsheet-profile-*.json`.
+- **Still needed (cannot be done locally):** staging/production measurement after an approved deploy (`/staging-check perf`), real-device checks, and production monitoring of pool waits and P2034.
+
+### Deferred recommendations (not completed; revisit conditions)
+| ID | Why deferred now | Revisit when (measurable) |
+|---|---|---|
+| A19 Redundant indexes | Duplicate unique + plain indexes on City.name, Brand.name, Location.name, SalesEntry.gstNo, PublicAccessToken.token cost only small storage and write time on low-volume tables; removal needs a migration and dependency review for little benefit | Table write rate or index storage becomes significant (e.g. SalesEntry > 100k rows or index bloat in `pg_stat_user_indexes`), or as part of a planned schema clean-up release |
+| A21 Location maintenance | Low-frequency admin action (deactivating a location); per-order sequential updates matter only with many affected orders | A location deactivation affects > 500 orders, takes > 5 s, or users report socket event storms during it |
+| A25 Font loading | Changing fonts risks visible design changes (approval needed); external Google Fonts cost cannot be measured in the mocked lab | Real-device LCP on login > 2.5 s attributable to fonts, or the owner approves self-hosting/subsetting |
+| A26 Optional modal loading | Route chunks are already lazy; splitting modals adds click-time requests; the A01 pages now load in 0.6–1.3 s in the lab | A route chunk > 150 KB gzip, or real-device first-route load > 3 s on mobile |
+| A27 Idle consumption | Owner trade-off between first-use latency (Render free wake 17–24 s) and idle usage/quota; hosting plan undecided (roadmap P0.6) | Hosting plan decided, or quota/cost limits reached; then choose keep-alive vs business-hours policy |
+| A30 Server reference caching | Frontend already caches and dedupes reference data; server reference queries are ~1–3 statements and fast | Deployed monitoring shows reference endpoints among the top 3 by DB time, or > 20% of request volume |
+
+### Deferral review (2026-12-16)
+**Evidence available:**
+- **Repository and local:** schema, code, a fresh frontend build, and the A11, A18, A23 and A29 artifacts.
+- **Not available:**
+  - No staging benchmark has been run on the optimised build (it is not deployed yet).
+  - There is no authorised production monitoring (`pg_stat_*`, request logs).
+  - No customer performance feedback is on record.
+
+So no deferred item has new measurable evidence that justifies a change. **Result:** nothing was implemented and no code was changed.
+
+| ID | Classification | Evidence (2026-12-16) | Upgrade trigger |
+|---|---|---|---|
+| A19 Redundant indexes | Not necessary under current architecture | Exactly 5 duplicates (`@unique` + `@@index` on the same column): City.name, SalesEntry.gstNo, PublicAccessToken.token, Brand.name, Location.name. All are low-write tables. On the hotter Call table, A18 measured 3 extra indexes at +0.0 ms p50 per insert, so a sixth btree on these tables is not measurable either. Removing them needs a shared-database migration for no observable gain. | Production `pg_stat_user_indexes` shows these indexes > 50 MB in total, or SalesEntry/PublicAccessToken insert p95 > 20 ms. **Then:** drop only the plain `@@index` (the unique constraint stays), in a reversible migration (`CREATE INDEX` to roll back). |
+| A21 Location deactivation | Remain deferred | `DELETE /locations/:id` (HOST + secret password) does `findMany` on `dispatchFrom contains name`, then a sequential `update`+include and an `order_updated` emit per order. Estimate: ~3 statements per order, so at 2–3 ms in-region ≈ 10 ms per order (100 orders ≈ 1 s, 1,000 ≈ 10 s). It is a rare admin action and no slowness has been reported. **Also noted (integrity, not performance, separate approval):** the deactivation and the order updates are not in one transaction. | One deactivation affects > 500 orders, takes > 5 s, or users report it. **Then:** one transaction with a set-based `UPDATE … SET "dispatchFrom" = NULLIF(array_to_string(array_remove(...)))`, plus a single batched socket event. Needs a frontend handler (API/event change, so approval). |
+| A25 Font delivery | Remain deferred | Inter comes from Google Fonts with `display=swap` (text renders immediately in the fallback font) and a `preconnect`. Browsers download only the weights and unicode ranges actually used. The stylesheet costs one cross-origin round trip and blocks rendering. It cannot be measured in the mocked lab. | A real-device trace or field LCP > 2.5 s on login/dashboard in which font CSS or font files sit on the critical path for > 300 ms. **Then:** self-host Inter woff2 (OFL licence; binary assets, no npm dependency) with the same weights, so the appearance is identical. |
+| A26 Optional modal splitting | Not necessary under current architecture | Fresh build: every route is its own chunk, and the largest are SalesDashboard 21 KB, Dashboard 16 KB and OrdersPage 14 KB gzip. The modals inside them are only a few KB each. ExcelJS (271 KB) and xlsx (143 KB) are already lazy and **not** preloaded: `dist/index.html` loads only the entry JS (159 KB gzip) and the CSS. Splitting modals would save ≤ 5 KB and add a request on click. | A route chunk > 60 KB gzip, the entry > 250 KB gzip, or a new heavy modal dependency (charts, PDF, editor). |
+| A27 Keep-alive / idle policy | Remain deferred (configuration decision; no code change needed) | `KEEP_ALIVE_INTERVAL` is already configurable: 0 disables it, otherwise ≥ 60,000 ms, validated at startup. The staging cold wake is 17.6 s. The right value depends on the Render/Neon plan (free-tier instance hours and compute-hour quota versus always-on), which is undecided (roadmap P0.6). | Hosting plan selected, or quota/cost alerts. **Then:** set the env value per plan (paid always-on: 0, and let Neon autosuspend per the owner's latency preference; free tier: the owner chooses business-hours latency or quota). |
+| A30 Server reference caching | Remain deferred | The frontend already shares and caches reference requests. The reference endpoints are 1–3 indexed statements on tables of tens of rows. A server cache would add invalidation paths across several controllers, plus multi-instance staleness. | Deployed monitoring shows reference endpoints among the top 3 by total DB time, or > 20% of requests, or p95 > 100 ms. **Then:** a bounded in-process TTL cache keyed per endpoint, invalidated in the same handlers that emit `*_created/updated/deleted`, with role guards still applied before the cache. |
+
+**Earlier conditional items re-checked (no new evidence, unchanged):**
+- **A11 spreadsheets:** trigger is > 20k-row exports or a > 200 ms long task on a device.
+- **A13 counters:** measured, not implemented.
+- **A23 socket rooms:** trigger is > 2,000 sockets, > 500 events/s, or a second instance.
+- **A28 OTP durability:** trigger is a second backend instance or restarts during OTP flows.
+- **A29 counter consolidation:** trigger is pool waits or P2034 in deployed monitoring.
+- **Same-customer creation contention:** a business decision on retry vs 409 is still pending.
+
+**What would unblock real re-evaluation:** an approved staging deploy followed by `/staging-check perf`, and read-only production metrics (Render request latency, Neon `pg_stat_statements`/`pg_stat_user_indexes`) shared by the owner.
+
+### Phase 1 data-integrity fixes (approved 2026-12-16, verified on disposable PG)
+**1. Concurrent creation for the same customer phone (closes the A29 open risk).**
+- **Cause:** Serializable transactions on customer upsert + counter update aborted (P2034) whenever 2+ requests touched the same customer row (new *or* existing), and 3 attempts were not enough. HTTP 500 resulted.
+- **Fix:** `repositories/transaction.ts`, `customerWriteTransaction`.
+  - Read Committed. The phone upsert runs as a native `INSERT … ON CONFLICT` (asserted from the query log) and the counters are atomic increments, so concurrent writers wait on the customer row lock instead of aborting.
+  - One transaction still covers customer + call/service + counters.
+  - Up to 5 attempts with full-jitter backoff (≤ 400 ms) for P2034, deadlocks (40001/40P01) and a lost `Customer.phone` unique race (P2002 on phone only). Other errors are not replayed.
+  - If retries run out: `503 {error, retryable:true}` with `Retry-After: 1` (`calls.controller.ts`, `carryIn.controller.ts`; the frontend already shows "please try again").
+  - Share-link submissions keep the Serializable A28 path.
+- **Evidence** (`tests/customerConcurrency.database.test.ts`, same-run comparison):
+
+| Simultaneous, same new phone | Before (Serializable, 3 attempts) | After |
+|---|---|---|
+| 2 / 4 | 2/2, 4/4 | 2/2, 4/4 |
+| 8 | 6/8 | 8/8 |
+| 16 | 6/16 | 16/16 |
+
+  - 16 simultaneous calls for an existing customer: 17/17 with exact counters.
+  - Exactly one customer per phone, every call/service linked to it, exact `outsideCalls`/`carryInServices`/`totalInteractions`.
+  - A failure after the upsert rolls back the customer, the interaction and the counters.
+  - **HTTP (`--load`, `POST /calls`, 10 rounds):** before, 2→20/20, 4→30/40, 8→30/80. After, 20/20, 40/40, 80/80.
+- **Ledger:** API-020 and API-066 (reviewed changes).
+- **Unit test:** retry classification and bound (`tests/transactions.test.ts`).
+- **Note:** `a13Measurement.database.test.ts` still measures the old Serializable variant by design.
+
+**2. Atomic location deactivation (API-106).**
+- **Fix:** `services/locations.service.ts` deactivates the location and rewrites every affected `dispatchFrom` inside one Serializable transaction. Matching is unchanged (substring candidates, exact trimmed comma segments removed, empty → null). The same order payload is built.
+- **Events:** published only after commit (`order_updated` per order, then `location_deleted`).
+- **Errors:** P2034 after retries → 409. Secret-password check and the 400/401/404 responses are unchanged.
+- **Evidence** (`tests/locationDeactivation.database.test.ts`):
+  - The legacy algorithm is reproduced on 8 dispatchFrom shapes.
+  - Non-candidates are untouched.
+  - An injected failure after 2 order updates leaves the location active and every order byte-identical.
+  - An unknown id changes nothing.
+- **Load note:** about 1 statement + order include per affected order inside one transaction (10 s timeout). Revisit if a location is on > 2,000 orders (A21 stays deferred).
+
+**3. `.gitignore`.**
+- **Root cause of the untracked migrations:** `backend/.gitignore` had an unanchored `migration.sql`, which matched every Prisma migration. It is now `/migration.sql`.
+- **Now tracked:** baseline, outbox, A18 indexes and the 10 archived pre-baseline migrations. `CLAUDE.md` and `docs/**/*.md` were already tracked after commit a29cf1e.
+- **Root additions:** `.env.*` (except `.env.example`), key/cert files, `*.dump`/`*.backup`/`backup*.sql`, `.playwright-mcp/`, `coverage/`, `*.tsbuildinfo`.
+- **Still ignored (generated):** `docs/performance-audit/`, `.tmp/`, build output.
+- **Untouched:** `.claude/` stays excluded via `.git/info/exclude`.
+
+**Focused regression (2026-12-16):**
+- Backend typecheck (src + tests) clean; unit 45 pass / 2 skipped; `mvcMigration` 4/4.
+- DB suites: isolated 10/10, reports 1/1, customer concurrency 8/8, location 4/4, A13 1/1, share 7/7, calls 46/46, carry-in 12/12, orders 39/39.
+- **Load (same machine, different session):** reads at c=1 were ~40% slower than the earlier run in both pool settings, on unchanged read paths, so the machine state differs. These numbers are not used for read-latency comparisons.
+
+## Final MVC audit checkpoint (ready to start)
+**Scope:** compare the current backend with the pre-MVC contract snapshot (`docs/contracts/pre-mvc-contract.md`, `.claude/contracts/`) and the MVC verification records. Use the `mvc-equivalence-auditor` agent (read-only) and the `rbac-auditor` agent on the accumulated diff.
+
+**Intentional changes the audit must expect (all in `backend/tests/approved-handler-changes.json`):**
+- **A01/A04/A09 opt-in paged modes:** API-019, API-025, API-034, API-065, API-089, API-091, API-107.
+- **A31:** API-099, API-108.
+- **A28:** API-080 to API-086.
+- **A12:** API-039, API-073, plus the workflows `deleteCompletedCalls` and `deleteDeliveredServices`.
+
+**Non-route changes:**
+- `services/*List.ts` (new), `services/shareConsumption.ts`, `services/emailOutbox.ts`, `services/interactions.ts` (transaction variants).
+- `config/database.ts` (A16), `server.ts` (A14), `jobs/index.ts` (A12 worker, A28 cleanup rule).
+- `integrations/email.ts` (pure builders), `app.ts` (transporter to jobs).
+- Schema: `EmailOutbox` model, 3 indexes. Migrations: baseline + `20261213020000_email_outbox` + `20261216010000_a18_customer_indexes`.
+
+**Verification baseline for the audit (2026-12-16):**
+- Backend typecheck clean; unit 44 pass / 2 skipped.
+- DB suites on disposable PG: 10/10, 1/1, orders 39, carry-in 12, calls+DC 46, sales 16, customers 27, share 7, outbox 8.
+- Migration path 20/20. Frontend tests 44/44; build OK.
+
+**Open items for the audit report:**
+- Untracked files (`*.md` and `*.sql` git-ignored; `.gitignore` change requested separately).
+- Staging validation pending deploy.
+- P0 security items (OTP durability/atomicity, OTP and error leaks).
+- Same-customer contention policy (owner decision).
+- Production connection settings (owner consoles).
+- A12 rollout (migration approval, then `EMAIL_OUTBOX=1`).
+
+## Resume here (checkpoint 2026-12-16 — final MVC audit complete, local checkpoint commit on `mvc`)
+**A01–A31 final status (all 31 accounted for):**
+
+| Status | IDs |
+|---|---|
+| Implemented, locally verified; awaiting staging validation | A01, A02, A04, A05, A06, A07, A08, A09, A10, A12 (flag off), A14, A16, A18 (migration not applied to shared DBs), A22, A28, A31 |
+| Verified on disposable DB; live application awaits owner | A20 |
+| Measured, no change needed | A03, A11, A13, A23 |
+| Already implemented | A24 |
+| Complete locally; deployed check pending | A15, A17, A29 |
+| Deferred with revisit triggers (not started) | A19, A21, A25, A26, A27, A30 |
+
+- **Phase 1 (approved):** same-phone concurrency, atomic location deactivation and `.gitignore` are done (section above). The frontend shows the server's retry message on 503 (`callStore.addCall`, `carryInServiceStore.addService`).
+- **Final audit:** [contracts/post-mvc-verification.md](contracts/post-mvc-verification.md), verdict **CONDITIONAL PASS**:
+  - Functional equivalence passes (114/114, 0 unexplained).
+  - No code regressions.
+  - Production release is blocked by conditions C1–C8: deploy prerequisites and the pre-existing P0 security items SEC-01 to SEC-06.
+- **New audit item:** FE-01. Realtime refresh reloads at most 100 rows (`callStore.refreshCalls`, the same pattern as the other paged stores), so a list scrolled past 100 shrinks after an event. Needs approval to change.
+- **Next actions, each needing approval:**
+  1. Push / staging deploy (C1, C2) and the staging migration (C3).
+  2. `/staging-check smoke` + `perf` (C8).
+  3. P0 security fixes SEC-01, 02, 03, 05, 06.
+  4. Owner decisions SEC-04 and DI-02.
+  5. Untrack the stale `backend/dist` (DC-01).
+  6. `EMAIL_OUTBOX` enablement after the staging migration.
+- **Do not** start the deferred optimisations automatically.

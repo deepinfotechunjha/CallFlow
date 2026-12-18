@@ -14,9 +14,9 @@ Statuses: **Done** · **Approved** (may proceed) · **Pending approval** · **Bl
 | T-04 | Measurement harness readiness fix + reliable Singapore baseline (run 3, genuine cold start) | Done | 2026-12-12 | [performance/history.md](performance/history.md) |
 | T-05 | Dependency review | Done | 2026-12-12 | Backend: `qs` (non-breaking fix); `prisma`/`@prisma/config` chain and `nodemailer` need major upgrades. Frontend: `xlsx` no fix; `exceljs` transitive advisories (browser-only use). Local `node_modules` older than the `90a0224` lockfile (approved `npm ci` needed) |
 | P0.1 | Report regression (42P01) | **Blocked** (owner diagnostics) | 2026-12-12 | Both endpoints currently passing (owner). **Root cause unconfirmed**: no database setting is changed on a suspected cause alone, only after the read-only diagnostics establish it. Permanent fix kept as post-MVC task PM-1 |
-| P0.2 | MVC functional equivalence | Blocked (MVC push) | 2026-12-12 | Use `mvc-equivalence-auditor` against T-02 |
-| P0.3 | Authentication/authorization fixes | Blocked (MVC push) | 2026-12-12 | — |
-| P0.4 | OTP and error-detail leaks | Blocked (MVC push) | 2026-12-12 | — |
+| P0.2 | MVC functional equivalence | **Done** (local, 2026-12-16) | 2026-12-16 | 114/114 routes and guards match 90a0224; 21 reviewed handler changes; 0 unexplained; events/jobs reconciled. [post-mvc-verification.md](contracts/post-mvc-verification.md). Verdict **CONDITIONAL PASS** (conditions C1–C8) |
+| P0.3 | Authentication/authorization fixes | **Pending approval** (unblocked) | 2026-12-16 | Still open, pre-existing: SEC-02 limiter key/trust proxy/fail-open, SEC-03 raw-secret fallback, SEC-05 special-admin fallback, SEC-06 dev-secret outside production, SEC-08 DEFAULTSECRET; SEC-04 role scope needs owner decisions. Already fixed in 90a0224: share JWT as auth, socket auth, credentialStamp, login plaintext fallback |
+| P0.4 | OTP and error-detail leaks | **Pending approval** (unblocked) | 2026-12-16 | SEC-01 (OTP in response/logs, no verify limit, Math.random) and SEC-07 (67 `String(err)`), both confirmed in code |
 | P0.5 | Role and permission verification (9 roles) | Blocked (owner: 5 staging accounts invalid) | 2026-12-12 | — |
 | P0.6 | Always-on hosting | Deferred | 2026-12-12 | Owner: keep current hosting until MVC is verified |
 | P0.7–P0.10 | Backups, monitoring, regression gate, physical devices | Pending approval | 2026-12-12 | — |
@@ -27,7 +27,8 @@ Statuses: **Done** · **Approved** (may proceed) · **Pending approval** · **Bl
 | INF-1 | Hosting benchmark and final platform choice | Deferred | 2026-12-12 | After MVC verification, with identical code and data |
 | PM-1 | Permanent raw SQL schema-resolution fix (schema-qualify the 3 raw queries: `reportQueries.ts` ×2, `PUT /sales-entries/:id`) | Blocked (MVC push) | 2026-12-12 | Post-MVC; independent of whatever P0.1's diagnostics find |
 | P1-FE-M | Measure P1-FE on staging (`/staging-check perf`) against run 3 | Pending approval (needs staging deploy) | 2026-12-12 | Request counts and repeat-visit asset revalidations; see the implementation record |
-| PERF | Performance programme A01–A31 ([handoff](PERFORMANCE_OPTIMIZATION_HANDOFF.md), [tracker](performance-implementation.md)) | **In progress** (approved 2026-12-13; branch `mvc`, uncommitted) | 2026-12-13 | Done locally, awaiting validation: A02, A06, A07, A14, A16, A22, A31; A24 already implemented; A15/A17/A29 in progress. **Blocked:** disposable PostgreSQL needed (A01/A04/A09 scale, A12, A13, A18–A20, A28) — owner decision |
+| FINAL | Final post-MVC audit + Phase 1 integrity fixes | **Done locally**, checkpoint commit on `mvc` (not pushed) | 2026-12-16 | [post-mvc-verification.md](contracts/post-mvc-verification.md): concurrency fix (same-phone 80/80), atomic location deactivation, `.gitignore` (migrations now tracked). Next: approvals for C1–C8 |
+| PERF | Performance programme A01–A31 ([handoff](PERFORMANCE_OPTIMIZATION_HANDOFF.md), [tracker](performance-implementation.md)) | **Done locally** (deployed validation pending) | 2026-12-16 | 25 implemented/verified/measured-no-change, 6 deferred with triggers (A19, A21, A25, A26, A27, A30). Committed locally on `mvc`; staging deploy + `/staging-check perf` need approval |
 
 Nothing in sections 2–8 is implemented unless the tracker says Done.
 
@@ -198,6 +199,8 @@ The costs: moving off Neon (no Mumbai region) and taking on server operations.
 3. Keep run 3 of the browser suite as the performance reference.
 
 ### After the MVC code is pushed
+> **2026-12-16:** items 1–3 done locally ([post-mvc-verification.md](contracts/post-mvc-verification.md)); item 4 (browser suite on staging vs run 3) and item 5 (9 roles) need a staging deploy and fixed staging accounts.
+
 1. The contract diff shows no unexplained route, guard, event or response-shape changes.
 2. `rbac-auditor` passes on the diff.
 3. Typecheck and the 40 unit tests pass.

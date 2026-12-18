@@ -12,8 +12,8 @@ tsconfig.tsbuildinfo
 # Prisma generated client
 src/generated/
 
-# Loose SQL dumps (not migrations)
-migration.sql
+# Loose SQL dumps at the backend root only (prisma/migrations/**/migration.sql must stay tracked)
+/migration.sql
 
 # Snippet/scratch files
 *.snippet.txt

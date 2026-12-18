@@ -1,5 +1,10 @@
 # Security concerns and technical debt
 
+> **Superseded status (2026-12-16):** the current status of every item below is in [contracts/post-mvc-verification.md](contracts/post-mvc-verification.md) §4.
+> - **Fixed in 90a0224:** S1 share JWT as auth, S2 socket auth, S4 partly (credentialStamp), S5 order cancel, the S12 login fallback, D1, D3 (in practice), D4.
+> - **Fixed later:** S6 (A28) and D5 (Phase 1).
+> - **Still open:** S3 partly, S5 calls/customers/carry-in, S7, S10, the S12 verify-secret fallback, S13, S14, S15, S16, D2, D6.
+
 Findings come from reading the code on branch `newui` (2026-12-12; S12–S16 added later the same day, see [runtime-behavior.md](runtime-behavior.md)). None of them has been exploited or tested at runtime. Severity is an engineering estimate. Business owners should confirm priority. **Nothing here has been fixed.** The analysis was read-only.
 
 ## Security

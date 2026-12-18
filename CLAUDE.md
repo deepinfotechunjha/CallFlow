@@ -25,43 +25,37 @@ Reference docs (load only the one you need):
 |---|---|---|
 | Backend dev | `cd backend && npm run dev` (tsx watch, :4000). Starting it runs scheduled deletions against `DATABASE_URL`, so the guard asks first | — |
 | Backend typecheck | `npm --prefix backend exec --no -- tsc --noEmit -p backend` (from the root; bare `npx tsc` there uses a global TypeScript) | passes (0 errors, ~15–25 s) |
-| Backend build | `cd backend && npm run build` (writes the tracked `backend/dist/`, so avoid it unless asked) | — |
+| Backend build | `cd backend && npm run build` (writes `backend/dist/`; 7 stale files there are still tracked, so avoid it unless asked; the isolated test harness builds into a temp dir) | — |
 | Frontend dev | `cd frontend && npm run dev` (127.0.0.1:5173) | — |
-| Frontend lint | `npm --prefix frontend exec --no -- eslint -c frontend/eslint.config.js frontend/src/<changed files>` | the full `npm run lint` **already fails** (80 problems: 65 errors, 15 warnings), so lint only the files you changed |
-| Frontend build | `npm --prefix frontend run build` | passes (~25 s). Expected warning: a single 2.4 MB JS chunk (658 KB gzip); no code splitting yet. |
+| Frontend lint | `npm --prefix frontend exec --no -- eslint -c frontend/eslint.config.js frontend/src/<changed files>` | the full `npm run lint` **already fails** (62 problems: 51 errors, 11 warnings on 2026-12-16), so lint only the files you changed |
+| Frontend build | `npm --prefix frontend run build` | passes (~12–25 s). Entry chunk ~159 KB gzip; routes and ExcelJS/xlsx are lazy chunks (the >500 kB warning for exceljs is expected). |
 
-- There are **no automated tests and no CI.** The `/verify` skill runs the standard checks.
+- Tests: `npm --prefix backend test` (unit + MVC fingerprint ledger `backend/tests/approved-handler-changes.json`), `npm --prefix frontend test`, and DB suites on a disposable local PostgreSQL via `cd backend && MVC_PG_BIN=D:/Tools/pgsql/bin node scripts/runIsolatedMvcTests.mjs` (extra suites through `MVC_EXTRA_DB_TESTS`). There is **no CI**. The `/verify` skill runs the standard checks.
 - After editing `backend/prisma/schema.prisma`, run `npx prisma generate` (it also runs on `postinstall`).
 - `npm run seed` is broken (its script is missing). `npm run db:push` uses `--accept-data-loss`. Database-changing commands are blocked or need approval (see "Local Claude config"). `backend/.env` may point to **production**.
 - Env: copy each `.env.example` to `.env` (never read the real `.env`). The backend needs `DATABASE_URL`, `JWT_SECRET`, `FRONTEND_ORIGIN`, `EMAIL_*`, `SPECIAL_ADMIN_*` and optionally `KEEP_ALIVE_INTERVAL`. The frontend needs `VITE_API_URL` (used for both REST and Socket.IO).
-- Deploy: Netlify builds `frontend/` (root `netlify.toml`, Node 18, SPA redirect). How the backend is deployed is not documented.
+- Deploy: Netlify builds `frontend/` (root `netlify.toml`, Node 22, SPA redirect). The backend runs on Render (staging verified; build/start live only in the Render dashboard, which must run `npm run build`). Migrations: `npm run db:deploy` (existing DBs first need `prisma migrate resolve --applied 20261213000000_baseline`).
 
-## Working with backend/src/index.ts (~4,800 lines, ~46k tokens)
+## Backend layout (MVC since 2026-12; pre-MVC monolith = commit 90a0224)
 
-**Never read the whole file.** Locate first, then read a window:
-1. Find routes: `grep -nE "^app\.(get|post|put|delete)\(['\"]/orders" backend/src/index.ts` (swap in the path prefix; routes use both `'` and `"` quotes). Every route starts at column 0 as `app.<verb>(`.
-2. Read only that handler: Read with `offset=<line>` and `limit≈60–120`.
-3. Find shared helpers by name: `grep -n "function authMiddleware\|function requireRole\|const emitToAll\|function validatePublicAccess\|ORDER_PAGE_ROLES =" backend/src/index.ts`.
-4. Find where an event is sent: `grep -n "emitToAll('order_" backend/src/index.ts`.
-
-Layout: setup and infrastructure come first (env checks, Prisma `withRetry`/keep-alive, CORS, OTP and share-token caches, mailer, JWT helpers, middleware). Routes follow in roughly this order: auth → users → calls → customers/analytics → notifications → lookups → carry-in → public/share → sales → brands → locations → orders. Socket.IO connection handling, the error handlers and shutdown are at the end. Only Brands, Brand Products, Locations and Orders have `// ─── X ───` banner comments, so grep route paths rather than banners. The only other backend module is `src/utils/progressiveLimiter.ts`. For tracing across files, use the `api-explorer` agent.
+`src/server.ts` (startup/shutdown) → `src/app.ts` (`createApplication`, dependency object in `types/dependencies.ts`) → `routes/*.routes.ts` (declarative rows with API ids, guards) → `controllers/*.controller.ts` (HTTP) → `services/*` (use cases, transactions, paged list services `*List.ts`) → `repositories/*` (`transaction.ts`: `serializable`, `customerWriteTransaction`). Also `middleware/`, `policies/authorization.ts` (`canReceiveEvent`, `orderScope`, `canCancelOrder`), `sockets/` (handshake auth, `publisher.ts` = `emitToAll`), `jobs/` (cleanup, keep-alive, email outbox worker), `integrations/email.ts`, `config/`. `src/utils/*` are mostly compatibility re-exports used by tests. Find a route with `grep -rn "'/orders" backend/src/routes`; for tracing across files use the `api-explorer` agent. Any change to a route handler must be recorded in `backend/tests/approved-handler-changes.json` (the fingerprint test fails otherwise). Final audit: [docs/contracts/post-mvc-verification.md](docs/contracts/post-mvc-verification.md).
 
 ## Architecture and cross-cutting dependencies
 
 A change to one domain usually touches this chain. Check every link:
 
 ```
-Prisma model ─▶ route in index.ts (authMiddleware → requireRole([...]) → prisma → emitToAll('<entity>_<action>', record) → res.json)
+Prisma model ─▶ routes/*.routes.ts (authMiddleware → requireRole([...])) ─▶ controller/service (prisma → emitToAll('<entity>_<action>', record) → res.json)
    └▶ frontend/src/store/<domain>Store.js (API call through apiClient + handle* socket handler)
        └▶ frontend/src/hooks/useSocket.js (socket.on(event) → store.handle*)
            └▶ page/component ─▶ App.jsx ProtectedRoute allowedRoles + Navbar.jsx role conditions
 ```
 
-- **Auth:** `POST /auth/login` returns a 7-day JWT `{id, username, role, brandName}`. It is sent as a Bearer token and stored in the persisted `authStore`. The JWT's role is trusted until the token expires. Destructive actions (bulk deletes, order revert) also check the user's bcrypt `secretPassword` (`/auth/verify-secret`). `SPECIAL_ADMIN` is an account set up through env vars, not a DB user. It has its own `/secreturl` UI and stores its token in `localStorage.adminToken`.
+- **Auth:** `POST /auth/login` returns a 7-day JWT `{id, username, role, brandName}`. It is sent as a Bearer token and stored in the persisted `authStore`. Every request re-reads the user and checks id, username, role, brandName and a password-hash `credentialStamp`, so role/password changes and deletes invalidate old tokens. Destructive actions (bulk deletes, order revert) also check the user's bcrypt `secretPassword` (`/auth/verify-secret`). `SPECIAL_ADMIN` is an account set up through env vars, not a DB user. It has its own `/secreturl` UI and stores its token in `localStorage.adminToken`.
 - **RBAC:** roles are plain strings: `HOST`, `ADMIN`, `ENGINEER`, `SALES_EXECUTIVE`, `SALES_ADMIN`, `TALLY_CALLER`, `ACCOUNTANT`, `COMPANY_PAYROLL`, `COMPANY_BASED_ACCESS` (plus the env-based `SPECIAL_ADMIN`). The same lists are copied in **three places that must stay in sync**: backend `requireRole`/inline arrays (`ORDER_PAGE_ROLES`, `ORDER_ACTION_ROLES`), `App.jsx` (`ProtectedRoute` and the role-based `/` redirect), and `Navbar.jsx` (`HIDE_MAIN_DASHBOARD`, `SALES_DASHBOARD_ROLES`, `ORDERS_ROLES`, inline checks). Records are filtered by user only in a few places: `ENGINEER` calls, `SALES_EXECUTIVE`/`COMPANY_PAYROLL` own orders, `COMPANY_BASED_ACCESS` by brand. Use the `rbac-auditor` agent after any permission change.
-- **Socket.IO:** `emitToAll` broadcasts to **every** socket (unauthenticated). `force_logout` targets one user through the `userSockets` map that the client fills with `register`. A mutating endpoint without the emit, listener and store handler leaves other clients stale.
+- **Socket.IO:** sockets authenticate at the handshake; `emitToAll` (`sockets/publisher.ts`) filters each event per socket through `canReceiveEvent`. `revokeSockets` sends `force_logout` to a user's room. A mutating endpoint without the emit, listener and store handler leaves other clients stale.
 - **Frontend:** each domain has one Zustand store that owns its API calls, state, toasts and socket handlers. Pages call stores directly. `src/api/apiClient.js` adds the JWT and `X-Device-Id` (used by the rate limiter), logs out on a 401 `Invalid token`, and handles `X-Silent-404`. Use it for every authenticated call. Raw `fetch` is only for the public `/share/...` pages. Keep the Vite `buffer`/`process`/`global` polyfills, which exceljs needs.
-- **Data conventions:** statuses are untyped strings, checked only in handlers. Operational records reference users **by username string** (renames don't cascade). Customer fields are copied onto calls and services, with `Customer.phone` as the upsert key and counters updated by hand. Lookups are soft-deleted (`isActive`). Calls and services are hard-deleted with an audit count.
+- **Data conventions:** statuses are untyped strings, checked only in handlers. Operational records reference users **by username string** (renames don't cascade). Customer fields are copied onto calls and services, with `Customer.phone` as the upsert key and counters updated by atomic increments in the same transaction (`customerWriteTransaction`). Lookups are soft-deleted (`isActive`). Calls and services are hard-deleted with an audit count.
 
 ## Confirmed business rules (from code; details in docs/data-model.md)
 
@@ -74,9 +68,9 @@ Prisma model ─▶ route in index.ts (authMiddleware → requireRole([...]) →
 ## Engineering constraints
 
 - Don't change `schema.prisma` or migrations, or add dependencies, unless the task asks for it. If a schema change is approved, keep the string-status and username-reference conventions, and say that deploying it needs a `db push` or migration.
-- The root `.gitignore` ignores `*.md` and `*.sql`. New docs and **new Prisma migration SQL files are silently untracked**. Point this out whenever you create one (the owner has chosen not to change `.gitignore` yet).
-- Keep the backend single-file layout unless a refactor is requested. Add routes next to their domain.
-- Known security issues (share-link JWTs accepted as auth tokens, unauthenticated socket broadcasts, the `'dev-secret'` fallback, missing order-ownership checks, the plaintext password fallback, the client-controlled rate-limit key, OTPs in responses and logs): don't copy these patterns, and fix them only as separate approved work.
+- `.gitignore` (updated 2026-12-16) tracks docs, `CLAUDE.md` and all Prisma migration SQL; it ignores `.env*` (except `.env.example`), keys, DB dumps, `.tmp/`, `docs/performance-audit/` and build output. New migrations must be added under `backend/prisma/migrations/` and committed with the schema change.
+- Keep the MVC layering: add routes to the domain's `*.routes.ts`, HTTP handling in its controller, transactions in a service.
+- Known open security issues (see post-mvc-verification.md SEC-01…SEC-12: OTPs in responses/logs, client-controlled rate-limit key, raw-secret fallback on `/auth/verify-secret`, `'dev-secret'`/`'REMOVED'` fallbacks, `String(err)` responses, open call/customer/carry-in routes): don't copy these patterns, and fix them only as separate approved work.
 - Don't read secrets, `.env` contents, or customer PII from any database. `detail fullexplain.txt` is stale, so prefer the code and `docs/`.
 
 ## Local Claude config (not in git; excluded through `.git/info/exclude`)

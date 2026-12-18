@@ -1,5 +1,8 @@
 # Temp / generated artifacts
 .tmp/
+.playwright-mcp/
+coverage/
+*.tsbuildinfo
 docs/performance-audit/
 docs/mvc-migration/*.json
 docs/mvc-migration/*.txt
@@ -9,6 +12,17 @@ docs/mvc-migration/*.cjs
 .env
 .env.local
 .env.production
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+
+# Database dumps/backups (may contain customer data)
+*.dump
+*.backup
+backup*.sql
 
 # Dependencies
 node_modules/
